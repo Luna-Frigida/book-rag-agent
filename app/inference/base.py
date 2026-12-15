@@ -58,13 +58,15 @@ class RerankModel(Protocol):
         ...
 
 
-def normalize_vectors(values: Any, dimensions: int) -> np.ndarray:
+def normalize_vectors(values: Any, dimensions: int | None) -> np.ndarray:
     """把模型返回值转为二维有限浮点矩阵并逐行做 L2 归一化。"""
     try:
         vectors = np.asarray(values, dtype=np.float32)
     except (ValueError, TypeError, OverflowError) as exc:
         raise EmbeddingError("模型返回了无效向量数字。") from exc
-    if vectors.ndim != 2 or vectors.shape[1] != dimensions:
+    if vectors.ndim != 2 or not vectors.shape[1]:
+        raise EmbeddingError("模型未返回有效的二维向量矩阵。")
+    if dimensions is not None and vectors.shape[1] != dimensions:
         raise EmbeddingError(f"向量维度不匹配，预期 {dimensions}，收到 {vectors.shape}。")
     if not np.isfinite(vectors).all():
         raise EmbeddingError("向量包含 NaN 或无穷值。")

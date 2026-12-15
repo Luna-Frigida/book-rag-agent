@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
-from ..config import Settings
+from ..config import ConfigError, Settings
 from ..inference.base import EmbeddingModel, RerankModel
 from ..inference.factory import create_embedding_model, create_reranker
 from ..models import BookIndex, Chunk
-from ..progress import stage
+from ..progress import report_warning, stage
+from ..retrieval.base import Retriever
 from ..retrieval.bm25 import BM25Index
 from ..retrieval.chroma_store import ChromaRetriever, ChromaStore, book_revisions, vector_id
 from ..retrieval.hybrid import HybridRetriever
@@ -44,29 +46,41 @@ class LibraryIndexer:
         report: Callable[[str], None] = print,
         reranker: RerankModel | None = None,
     ) -> None:
-        """保存配置和组件，计算只包含解析、切块和嵌入参数的管线签名。"""
+        """保存配置和组件，空书库启动时无需探测模型。"""
         self.settings = settings
-        self.embedder = embedder if embedder is not None else create_embedding_model(settings)
+        self._embedder = embedder
         self._reranker = reranker
         self.store = IndexStore(settings.index_file)
         self.report = report
-        self.pipeline_signature = hashlib.sha256(
+        self._vectors: ChromaStore | None = None
+
+    @property
+    def embedder(self) -> EmbeddingModel:
+        if self._embedder is None:
+            self._embedder = create_embedding_model(self.settings)
+        return self._embedder
+
+    @cached_property
+    def pipeline_signature(self) -> str:
+        """按实际向量模型和维度隔离索引，重排开关不影响签名。"""
+        return hashlib.sha256(
             json.dumps(
                 {
                     "loader": LOADER_VERSION,
                     "splitter": SPLITTER_VERSION,
-                    "chunk_size": settings.chunk_size,
-                    "overlap": settings.chunk_overlap,
+                    "chunk_size": self.settings.chunk_size,
+                    "overlap": self.settings.chunk_overlap,
                     "embedding": self.embedder.signature,
                 },
                 sort_keys=True,
             ).encode()
         ).hexdigest()
-        self._vectors: ChromaStore | None = None
 
     @property
-    def reranker(self) -> RerankModel:
+    def reranker(self) -> RerankModel | None:
         """延迟创建并缓存重排模型，避免仅导入书籍时占用重排资源。"""
+        if not self.settings.rerank_enabled:
+            return None
         if self._reranker is None:
             self._reranker = create_reranker(self.settings)
         return self._reranker
@@ -102,7 +116,7 @@ class LibraryIndexer:
                 )
                 completed = min(start + size, len(missing))
                 if start == 0 or (start // size + 1) % 10 == 0 or completed == len(missing):
-                    self.report(f"本地向量生成：{completed}/{len(missing)}")
+                    self.report(f"向量生成：{completed}/{len(missing)}")
 
     def sync(self, path: Path | str | None = None) -> BookIndex:
         """整书向量成功后才提交 JSON；Chroma 中未提交的批次可在下次续建。"""
@@ -116,7 +130,7 @@ class LibraryIndexer:
                     files.add(source.resolve())
                 elif record.pipeline_signature != self.pipeline_signature:
                     self.report(
-                        f"原文件已不在：{record.title}；沿用旧分块生成本地向量。放回原书可应用新分块参数。"
+                        f"原文件已不在：{record.title}；沿用旧分块生成向量。放回原书可应用新分块参数。"
                     )
         for source in sorted(files):
             book_id = hashlib.sha1(source.read_bytes()).hexdigest()[:16]
@@ -139,7 +153,7 @@ class LibraryIndexer:
             if not chunks:
                 raise ValueError(f"《{book.title}》没有可入库的正文。")
             self.report(
-                f"《{book.title}》：{len(book.chapters)} 章，{len(chunks)} 块；正在使用本地模型建库。"
+                f"《{book.title}》：{len(book.chapters)} 章，{len(chunks)} 块；正在生成向量并建库。"
             )
             self._ensure_vectors(chunks)
             index = self.store.ingest(book, chunks, self.pipeline_signature)
@@ -148,16 +162,18 @@ class LibraryIndexer:
             self._ensure_vectors(index.chunks)
         return index
 
-    def load_retriever(self, index: BookIndex | None = None) -> RerankingRetriever:
-        """校验索引与向量完整性，构建 BM25、向量、混合和重排四层检索器。"""
+    def load_retriever(self, index: BookIndex | None = None) -> Retriever:
+        """校验索引与向量完整性，构建混合检索器并按配置启用重排。"""
         if index is None:
             index = self.store.load()
+        if not index.chunks and not index.books:
+            return BM25Index([])
         for record in index.books:
             if (
                 record.pipeline_signature != self.pipeline_signature
                 and Path(record.source_path).is_file()
             ):
-                raise RuntimeError("书库索引需要迁移，请输入 /ingest 并选择全部导入。")
+                raise RuntimeError("向量模型、维度或分块配置已变更，请执行 /ingest all 重建索引。")
         if len(self.vectors.existing_ids(index.chunks)) != len(index.chunks):
             raise RuntimeError("Chroma 向量尚未完成或模型配置已变更，请用 /ingest 导入或续建。")
         with stage(
@@ -178,4 +194,13 @@ class LibraryIndexer:
             self.settings.rrf_constant,
             chapter_scope=chapter_scope,
         )
-        return RerankingRetriever(hybrid, self.reranker, self.settings.rerank_k)
+        try:
+            reranker = self.reranker
+        except Exception as exc:
+            # 仅隔离可选适配器的初始化；书库或向量错误仍由调用方处理。
+            reason = str(exc) if isinstance(exc, ConfigError) else type(exc).__name__
+            report_warning("重排警告", f"初始化失败（{reason}），将使用 RRF 融合结果。")
+            return hybrid
+        if reranker is None:
+            return hybrid
+        return RerankingRetriever(hybrid, reranker, self.settings.rerank_k)

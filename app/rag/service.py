@@ -123,7 +123,7 @@ class RAGService:
         self, question: str, top_k: int | None = None, history: list[dict[str, str]] | None = None
     ) -> RagAnswer:
         """在阶段计时上下文中执行一次完整问答。"""
-        with stage("本轮问答", "混合检索 → 本地重排 → 整理资料 → LLM 回答"):
+        with stage("本轮问答", "混合检索 → 整理资料 → LLM 回答"):
             return self._ask(question, top_k, history)
 
     def _ask(
@@ -165,7 +165,7 @@ class RAGService:
             )
         if self.llm is None:
             raise RuntimeError("RAGService 未配置 LLMClient，不能生成回答。")
-        context_method = "LlamaIndex 补入同章前后文" if self.context_builder else "使用重排原文"
+        context_method = "LlamaIndex 补入同章前后文" if self.context_builder else "使用检索原文"
         with stage("整理资料", f"{context_method}，按引用编号交给 LLM") as state:
             if self.context_builder is None:
                 context, used_results = build_context(results, self.settings.max_context_chars)

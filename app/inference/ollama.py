@@ -1,4 +1,4 @@
-"""按 F:/AI-Models/scripts/model_client.py 的已验证格式调用 Ollama。
+"""使用 Ollama 原生接口进行向量化和重排。
 
 Embedding 使用 /api/embed；Qwen3 Reranker 使用原始官方提示和 yes/no
 概率，保留 top-20 缺失概率的上下界，不把生成文本当作重排分数。
@@ -41,10 +41,15 @@ class OllamaTransport:
             response.raise_for_status()
             result = response.json()
         except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status >= 500:
+                raise ModelError(f"Ollama 服务暂时不可用（HTTP {status}）") from exc
+            if status in (401, 403):
+                raise ModelError(f"Ollama 鉴权失败（HTTP {status}），请检查密钥和访问权限") from exc
             try:
                 detail = str(exc.response.json().get("error", ""))[:400]
             except (ValueError, AttributeError):
-                detail = "请检查模型名称和上下文长度。"
+                detail = "请检查服务地址与模型名称。"
             raise ModelError(f"Ollama HTTP {exc.response.status_code}：{detail}") from exc
         except httpx.RequestError as exc:
             raise ModelError(
@@ -72,6 +77,9 @@ class OllamaEmbedding:
             settings.embedding_timeout,
             api_key=settings.embedding_api_key,
         )
+        if self.dimensions is None:
+            self.dimensions = self.embed_documents(["test"]).shape[1]
+        self.use_query_instruction = "qwen3" in self.model.casefold()
         self.signature = hashlib.sha256(
             json.dumps(
                 {
@@ -79,7 +87,7 @@ class OllamaEmbedding:
                     "model": self.model,
                     "dimensions": self.dimensions,
                     "base_url": settings.embedding_base_url.rstrip("/"),
-                    "query_instruction": EMBEDDING_QUERY_INSTRUCTION,
+                    "query_instruction": EMBEDDING_QUERY_INSTRUCTION if self.use_query_instruction else "",
                     "num_ctx": settings.model_context_length,
                     "document_format": "book-chapter-text-v1",
                 },
@@ -120,12 +128,12 @@ class OllamaEmbedding:
         return np.vstack(batches)
 
     def embed_query(self, query: str) -> np.ndarray:
-        """按 Qwen3 查询格式包装问题后生成单个查询向量。"""
+        """仅对 Qwen3 模型添加检索指令。"""
         if not query.strip():
             raise ValueError("问题不能为空。")
-        text = build_embedding_query_prompt(query)
+        text = build_embedding_query_prompt(query) if self.use_query_instruction else query
         keep_alive = self.settings.model_keep_alive
-        if self.settings.rerank_provider == "llamacpp_vulkan_qwen3":
+        if self.settings.rerank_enabled and self.settings.rerank_provider == "llamacpp_vulkan_qwen3":
             keep_alive = 0
         return self._embed([text], keep_alive)[0]
 

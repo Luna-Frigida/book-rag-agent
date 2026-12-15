@@ -64,6 +64,8 @@ def evaluate(service: RAGService, retriever: ObservedRetriever, case: dict) -> d
 
     def record_timing(message: str) -> None:
         """从阶段进度文本中解析各阶段耗时，汇总到本次评测结果。"""
+        if message.startswith("【重排警告】"):
+            print(message, file=sys.stderr, flush=True)
         first_line = message.split("\n", 1)[0]
         prefix, _, rest = first_line.partition("】")
         if rest.startswith("完成") and rest.endswith(" 秒）") and ("（" in rest):
@@ -72,6 +74,7 @@ def evaluate(service: RAGService, retriever: ObservedRetriever, case: dict) -> d
     start = perf_counter()
     with progress_scope(record_timing):
         answer = service.ask(case["question"], history=case.get("history"))
+    reranked = [hit for hit in retriever.last_hits if hit.retrieval_score is not None]
     expected_chapters = case["chapter_titles"]
     term_match = None
     if case["answer_terms"]:
@@ -82,8 +85,10 @@ def evaluate(service: RAGService, retriever: ObservedRetriever, case: dict) -> d
         "id": case["id"],
         "seconds": round(perf_counter() - start, 2),
         "stage_seconds": timings,
-        "reranked": len(retriever.last_hits),
-        "evidence_in_reranked": has_evidence(retriever.last_hits, case),
+        "retrieved": len(retriever.last_hits),
+        "evidence_in_retrieved": has_evidence(retriever.last_hits, case),
+        "reranked": len(reranked),
+        "evidence_in_reranked": has_evidence(reranked, case) if reranked else None,
         "evidence_in_prompt": has_evidence(answer.sources, case),
         "context_chapters": list(
             dict.fromkeys((hit.chunk.chapter_title for hit in answer.sources))
@@ -125,6 +130,7 @@ def main() -> None:
                 rows.append(row)
                 print(f"{mode} {case['id']}: {row['seconds']:.2f}s", file=sys.stderr, flush=True)
             report[mode] = {
+                "evidence_in_retrieved": sum(row["evidence_in_retrieved"] is True for row in rows),
                 "evidence_in_reranked": sum((row["evidence_in_reranked"] is True for row in rows)),
                 "evidence_in_prompt": sum((row["evidence_in_prompt"] is True for row in rows)),
                 "evidence_cases": sum((row["evidence_in_prompt"] is not None for row in rows)),

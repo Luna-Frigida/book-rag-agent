@@ -1,10 +1,10 @@
 """OpenAI 兼容的 LLM 客户端。"""
 
 from __future__ import annotations
-from asyncio import streams
 from typing import Any
 from openai import OpenAI
 from ..config import Settings
+from ..inference.endpoints import chat_base_url
 
 
 class LLMError(RuntimeError):
@@ -21,7 +21,7 @@ class LLMClient:
         self.temperature = settings.llm_temperature
         self._client = OpenAI(
             api_key=settings.llm_api_key,
-            base_url=settings.llm_base_url or None,
+            base_url=chat_base_url(settings.llm_base_url),
             timeout=settings.llm_timeout,
         )
 

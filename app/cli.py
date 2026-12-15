@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--top-k", type=_positive_int, default=None, help="检索片段数")
     ask.add_argument("--show-context", action="store_true", help="打印命中的原文")
     ask.add_argument("--no-sources", action="store_true", help="不打印来源列表")
-    search = subparsers.add_parser("search", help="本地检索并重排，不生成回答")
+    search = subparsers.add_parser("search", help="混合检索（可选重排），不生成回答")
     search.add_argument("question", help="检索关键词或问题")
     search.add_argument("--top-k", type=_positive_int, default=None, help="返回片段数")
     chat = subparsers.add_parser("chat", help="读取已入库书籍并进入交互，不自动导入")
@@ -83,7 +83,7 @@ def _run_search(settings: Settings, question: str, top_k: int | None) -> int:
         if not len(retriever):
             print("知识库为空，请先执行 ingest。")
             return 1
-        with stage("本轮检索", "关键词与向量混合召回，再本地重排"):
+        with stage("本轮检索", "关键词与向量混合召回"):
             results = retriever.search(question, top_k or settings.top_k)
     if not results:
         print("没有检索到相关内容。")
