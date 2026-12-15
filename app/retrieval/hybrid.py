@@ -99,13 +99,13 @@ class HybridRetriever:
         with stage("关键词检索", f"BM25 查找关键词匹配片段，最多 {count} 个") as state:
             keyword = self.keyword.search(query, count, **options)
             state.result = f"召回 {len(keyword)} 个片段"
-        with stage("向量检索", f"本地 embedding + Chroma，最多 {count} 个") as state:
+        with stage("向量检索", f"Embedding + Chroma，最多 {count} 个") as state:
             vector = self.vector.search(query, count, **options)
             state.result = f"召回 {len(vector)} 个片段"
         with stage("混合融合", "按两路排名做 RRF 融合，相同片段只保留一次") as state:
             fused = reciprocal_rank_fusion(keyword, vector, self.rank_constant)
             selected = fused[:top_k]
             displayed = fused[:count]
-            state.result = f"合计 {len(keyword) + len(vector)} 条命中，去重后 {len(fused)} 个，展示前 {len(displayed)} 个，送重排 {len(selected)} 个"
+            state.result = f"合计 {len(keyword) + len(vector)} 条命中，去重后 {len(fused)} 个，展示前 {len(displayed)} 个，选取 {len(selected)} 个"
         report_sources("混合检索结果", displayed)
         return selected

@@ -1,6 +1,7 @@
 """可选的阶段提示；CLI 启用，模型和检索接口保持与显示方式无关。"""
 
 from __future__ import annotations
+import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -17,6 +18,14 @@ def report_progress(label: str, message: str) -> None:
     reporter = _reporter.get()
     if reporter is not None:
         reporter(f"【{label}】{message}")
+
+
+def report_warning(label: str, message: str) -> None:
+    """命令行显示警告，未安装进度回调的库调用也能看到降级原因。"""
+    if _reporter.get() is None:
+        logging.getLogger(__name__).warning("【%s】%s", label, message)
+    else:
+        report_progress(label, message)
 
 
 def report_sources(label: str, results: list[SearchResult]) -> None:

@@ -45,13 +45,14 @@ class Settings:
     llm_timeout: float = 60.0
     llm_temperature: float = 0.2
     embedding_api_key: str = field(default="", repr=False)
-    embedding_provider: str = "ollama"
+    embedding_provider: str = "auto"
     embedding_model: str = "qwen3-embedding:0.6b"
     embedding_base_url: str = "http://127.0.0.1:11434"
-    embedding_dimensions: int = 1024
+    embedding_dimensions: int | None = None
     embedding_batch_size: int = 8
     embedding_timeout: float = 180.0
-    rerank_provider: str = "ollama_qwen3"
+    rerank_enabled: bool = True
+    rerank_provider: str = "auto"
     rerank_model: str = "B-A-M-N/qwen3-reranker-0.6b-fp16:latest"
     rerank_base_url: str = "http://127.0.0.1:11434"
     rerank_api_key: str = field(default="", repr=False)
@@ -90,7 +91,9 @@ class Settings:
             raise ConfigError(
                 "config.toml 的 [rag].chunk_overlap 必须在 0 到 chunk_size 的 1/3 之间。"
             )
-        if self.embedding_dimensions <= 0 or self.embedding_batch_size <= 0:
+        if self.embedding_batch_size <= 0 or (
+            self.embedding_dimensions is not None and self.embedding_dimensions <= 0
+        ):
             raise ConfigError(
                 "config.toml 的 [embedding].dimensions 和 [embedding].batch_size 必须大于 0。"
             )
@@ -162,6 +165,8 @@ class Settings:
 
     def validate_rerank(self) -> None:
         """校验 Rerank provider 及对应的三项连接配置完整。"""
+        if not self.rerank_enabled:
+            return
         if not self.rerank_provider or not self.rerank_provider.strip():
             raise ConfigError("config.toml 的 [rerank].provider 不能为空。")
         self._require_connection(
@@ -338,6 +343,7 @@ def _load_from_files(env_path: Path, config_path: Path) -> Settings:
         {
             "provider",
             "timeout",
+            "enabled",
             "num_gpu",
             "strict",
             "vulkan_server",
@@ -375,17 +381,20 @@ def _load_from_files(env_path: Path, config_path: Path) -> Settings:
         llm_timeout=_toml_float(llm, "timeout", 60.0, "llm", config_path),
         llm_temperature=_toml_float(llm, "temperature", 0.2, "llm", config_path),
         embedding_api_key=env.get("EMBEDDING_API_KEY", ""),
-        embedding_provider=_toml_str(embedding, "provider", "ollama", "embedding", config_path),
+        embedding_provider=_toml_str(embedding, "provider", "auto", "embedding", config_path),
         embedding_model=env.get("EMBEDDING_MODEL", ""),
         embedding_base_url=env.get("EMBEDDING_BASE_URL", ""),
-        embedding_dimensions=_toml_int(
-            embedding, "dimensions", 1024, "embedding", config_path, minimum=1
+        embedding_dimensions=(
+            _toml_int(embedding, "dimensions", 0, "embedding", config_path, minimum=1)
+            if "dimensions" in embedding else None
         ),
         embedding_batch_size=_toml_int(
             embedding, "batch_size", 8, "embedding", config_path, minimum=1
         ),
         embedding_timeout=_toml_float(embedding, "timeout", 180.0, "embedding", config_path),
-        rerank_provider=_toml_str(rerank, "provider", "ollama_qwen3", "rerank", config_path),
+        # 旧配置没有 enabled 字段，保留原有重排行为。
+        rerank_enabled=_toml_bool(rerank, "enabled", True, "rerank", config_path),
+        rerank_provider=_toml_str(rerank, "provider", "auto", "rerank", config_path),
         rerank_model=env.get("RERANK_MODEL", ""),
         rerank_base_url=env.get("RERANK_BASE_URL", ""),
         rerank_api_key=env.get("RERANK_API_KEY", ""),

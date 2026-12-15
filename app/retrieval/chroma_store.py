@@ -168,7 +168,7 @@ class ChromaRetriever:
             raise ValueError("问题不能为空，top_k 必须大于 0。")
         if not self.count:
             return []
-        with stage("问题向量化", "调用本地 embedding 模型生成本次问题向量") as state:
+        with stage("问题向量化", "调用 Embedding 模型生成本次问题向量") as state:
             vector = self.embedder.embed_query(query)
             state.result = f"向量维度 {self.embedder.dimensions}"
         with stage("Chroma 查询", "搜索已持久化的书籍向量") as state:
