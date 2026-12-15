@@ -1,0 +1,21 @@
+# 真实密钥与连接信息
+.env
+key.env
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# IDE
+.idea/
+
+# 生成物 / 大文件
+data/index/*
+!data/index/.gitkeep
+data/books/*
+!data/books/.gitkeep
+_tmp_*
+# 本地测试（不提交到 GitHub）
+tests/

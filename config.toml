@@ -1,0 +1,53 @@
+# 非敏感运行参数统一在此配置。重启程序后生效。
+# 连接信息（BASE_URL / API_KEY / MODEL）只放在 .env 中。
+
+[llm]
+timeout = 60
+temperature = 0.2
+
+[embedding]
+provider = "ollama"
+dimensions = 1024
+batch_size = 8
+timeout = 180
+
+[rerank]
+# llamacpp_vulkan_qwen3 会在本机按需启动 llama-server；ollama_qwen3 使用 .env 的 RERANK_BASE_URL。
+provider = "llamacpp_vulkan_qwen3"
+timeout = 180
+num_gpu = 0
+# true 要求同时返回 yes/no 概率，false 允许估计缺少的一项。
+strict = false
+vulkan_server = "F:/AI-Models/ollama/lib/ollama/llama-server.exe"
+model_file = "F:/AI-Models/models/blobs/sha256-d63c5dba151e48814f9d185cb4aefd63a26e1f7699390ea7ba4ff45ea42aad09"
+vulkan_device = "Vulkan0"
+
+[local_model]
+context_length = 4096
+keep_alive = "10m"
+
+[paths]
+# 相对路径按本文件所在目录解析；也可以填写绝对路径。
+books_dir = "data/books"
+index_dir = "data/index"
+# chroma_dir = "F:/your-data/books-chroma"
+
+[chroma]
+collection = "books"
+
+[rag]
+# 两路各召回 retrieval_k 个，RRF 融合后最多重排 rerank_k 个，再取前 top_k 个作为参考资料。
+retrieval_k = 100
+rerank_k = 50
+rrf_constant = 60
+top_k = 20
+max_context_chars = 12000
+# llamaindex 补入同章相邻原文，original 直接使用重排结果。
+context_mode = "llamaindex"
+# enhanced 启用章节范围、追问改写、前后文预算和引用检查。baseline 供对照。
+quality_mode = "enhanced"
+chunk_size = 1000
+chunk_overlap = 150
+max_history_messages = 6
+# 仅过滤向量通道；关键词通道不受该阈值影响。
+min_similarity = 0.0

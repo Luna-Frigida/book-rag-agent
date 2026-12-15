@@ -1,0 +1,5 @@
+# 父级虚拟环境与 CrewAI 共用，保持其 Pydantic 范围及现有 OTEL HTTP exporter 兼容。
+pydantic>=2.11.9,<2.13
+kubernetes>=28.1.0,<37
+opentelemetry-sdk==1.45.2
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
